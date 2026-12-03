@@ -11,19 +11,33 @@ if [ ! -f "$FILE" ]; then
 fi
 
 if ! grep -qF "$MARKER" "$FILE"; then
-  echo "ERROR: Omascratch keybind line not found in $FILE" >&2
+  echo "ERROR: OmaNotes keybind line not found in $FILE" >&2
   exit 2
 fi
 
-BACKUP="$FILE.bak.$(date +%s)"
+BACKUP="${FILE}.omanotes.bak"
 cp "$FILE" "$BACKUP"
+trap 'rm -f "$BACKUP" "$FILE.tmp"' EXIT
 
-awk -v marker="$MARKER" -v combo="$NEWCOMBO" '
+if ! awk -v marker="$MARKER" -v combo="$NEWCOMBO" '
+  BEGIN {
+    repl = combo
+    gsub(/\\/, "\\\\", repl)
+    gsub(/&/, "\\&", repl)
+    matched = 0
+  }
   index($0, marker) {
-    sub(/o\.bind\("[^"]*"/, "o.bind(\"" combo "\"")
+    if (sub(/o\.bind\([[:space:]]*["'\''][^"'\'']*["'\'']/, "o.bind(\"" repl "\"")) {
+      matched++
+    }
   }
   { print }
-' "$FILE" > "$FILE.tmp" && mv "$FILE.tmp" "$FILE"
+  END { if (matched == 0) exit 3 }
+' "$FILE" > "$FILE.tmp"; then
+  echo "ERROR: Could not match o.bind(...) entry for $MARKER in $FILE" >&2
+  exit 2
+fi
+mv "$FILE.tmp" "$FILE"
 
 hyprctl reload >/dev/null
 

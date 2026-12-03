@@ -1,19 +1,18 @@
 # OmaNotes
 
-A quick-note scratchpad for [Omarchy](https://omarchy.org/) that docks to a
-corner of your screen. Toggle it with a keybind or the bar icon, type,
-close — your text is still there next time.
+A quick-note scratchpad for [Omarchy](https://omarchy.org/) that opens under its
+bar icon and remembers where you place it. Toggle it with a keybind or left/right
+click on the bar icon, type, close — your text is still there next time.
 
 ## Features
 
-- Notes autosave to disk as you type (debounced, no save button).
-- Rich text: bold, italic, underline, and font size via the in-panel toolbar.
-- Docks to any of the four screen corners; automatically clears whichever
-  edge the Omarchy bar is docked to (top/bottom/left/right).
-- Adjustable note size by dragging the corner grip, plus steppers in settings.
-- Configurable note background color.
-- The toggle keybind is rebindable from inside the panel itself.
-- Optional status-bar icon (📝) that toggles the same panel.
+- Notes autosave to disk as you type (debounced, and flushed on close).
+- Rich text: bold (`Ctrl+B`), italic (`Ctrl+I`), underline (`Ctrl+U`), and font size (`Ctrl+=`/`Ctrl+-`) via the in-panel toolbar or keyboard shortcuts.
+- Opens anchored under its bar icon on whichever edge the Omarchy bar is docked to (`top`/`bottom`/`left`/`right`).
+- Right-click and drag anywhere on the note card to move it freely across the screen; use **Restore position** in settings to re-dock under the bar icon.
+- Drag any of the 8 edges or corners to resize, plus width/height steppers in settings.
+- Configurable note background color and in-panel keybind recorder.
+- Status-bar icon (📝) that toggles the scratchpad on left or right click.
 - **Pin button**: keeps the panel open while using other windows.
 
 ## Install

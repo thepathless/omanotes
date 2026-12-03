@@ -5,7 +5,7 @@
   "version": "0.2.0",
   "author": "Suva",
   "license": "MIT",
-  "description": "A quick-note scratchpad that opens under its bar icon. Middle-drag to move, drag any edge to resize; the position, size, and note background are remembered. Toggle with a keybind or the bar icon.",
+  "description": "A quick-note scratchpad that opens under its bar icon. Right-drag to move, drag any edge to resize; the position, size, and note background are remembered. Toggle with a keybind or the bar icon.",
   "kinds": [
     "bar-widget"
   ],

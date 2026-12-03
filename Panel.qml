@@ -13,13 +13,13 @@ Item {
   id: root
 
   property string omarchyPath: Quickshell.env("OMARCHY_PATH")
-  property var shell: null
-  property var manifest: null
   property var bar: null
   property var anchorItem: null
+  property var hostWidget: null
 
   property bool opened: false
   property bool settingsOpen: false
+  property bool popoutSwitchClosing: false
 
   readonly property string homeDir: Quickshell.env("HOME")
   readonly property string pluginDir: homeDir + "/.config/omarchy/plugins/omanotes"
@@ -31,6 +31,17 @@ Item {
   property string keybind: "SUPER + R"
   property bool stayOnTop: false
   property bool settingsLoaded: false
+  property bool settingsDirty: false
+  property bool stateDirReady: false
+  property bool _pendingNotesWrite: false
+  property bool _pendingSettingsWrite: false
+  property bool _savingNotes: false
+  property bool _savingSettings: false
+  property bool _loadingNotes: false
+  property bool _notesDirty: false
+  property bool _applyingSettings: false
+  property string _lastWrittenNotes: ""
+  property string _lastWrittenSettings: ""
 
   readonly property int defaultCardWidth: Style.space(340)
   readonly property int defaultCardHeight: Style.space(420)
@@ -38,14 +49,13 @@ Item {
   readonly property int minCardHeight: Style.space(220)
   property int cardWidth: defaultCardWidth
   property int cardHeight: defaultCardHeight
-  property real freeX: 0
-  property real freeY: 0
+  property real freeX: -1
+  property real freeY: -1
   property bool docked: true
-
-  property string barPosition: "top"
 
   property bool recording: false
   property string pendingCombo: ""
+  property string applyingCombo: ""
   property string recordError: ""
   property string applyStatus: ""
   property string applyError: ""
@@ -66,6 +76,8 @@ Item {
   property bool selItalic: false
   property bool selUnderline: false
 
+  property bool dragging: false
+  property bool resizing: false
   property real _dragStartX: 0
   property real _dragStartY: 0
   property real _resizeStartX: 0
@@ -77,11 +89,14 @@ Item {
   property int _resizeEdgeX: 0
   property int _resizeEdgeY: 0
 
+  readonly property var popoutOwner: root.hostWidget || root
   readonly property var anchorWindow: (root.anchorItem && root.anchorItem.QsWindow) ? root.anchorItem.QsWindow.window : null
-  readonly property var panelScreen: root.anchorWindow ? root.anchorWindow.screen : null
+  readonly property var panelScreen: (root.anchorWindow && root.anchorWindow.screen)
+    ? root.anchorWindow.screen
+    : (Quickshell.screens.length > 0 ? Quickshell.screens[0] : null)
   readonly property real screenW: root.panelScreen ? root.panelScreen.width : 0
   readonly property real screenH: root.panelScreen ? root.panelScreen.height : 0
-  readonly property string barPos: (root.bar && root.bar.position) ? root.bar.position : root.barPosition
+  readonly property string barPos: (root.bar && root.bar.position) ? root.bar.position : "top"
   readonly property real barThickness: {
     if (!root.bar) return Style.bar.sizeHorizontal
     if (root.panelScreen && typeof root.bar.barSizeFor === "function") {
@@ -103,8 +118,49 @@ Item {
     return root.anchorItem.mapToItem(root.anchorWindow.contentItem, 0, 0)
   }
 
-  readonly property real windowX: root.docked ? root.dockedPos.x : root.freeX
-  readonly property real windowY: root.docked ? root.dockedPos.y : root.freeY
+  function overlayOffsetX() {
+    return root.barPos === "left" ? root.barThickness : 0
+  }
+
+  function overlayOffsetY() {
+    return root.barPos === "top" ? root.barThickness : 0
+  }
+
+  function maxCardWidth() {
+    if (root.screenW <= 0) return 900
+    var reserve = (root.barPos === "left" || root.barPos === "right") ? root.barThickness + root.gap * 2 : root.gap * 2
+    return Math.max(root.minCardWidth, Math.round(root.screenW - reserve))
+  }
+
+  function maxCardHeight() {
+    if (root.screenH <= 0) return 900
+    var reserve = (root.barPos === "top" || root.barPos === "bottom") ? root.barThickness + root.gap * 2 : root.gap * 2
+    return Math.max(root.minCardHeight, Math.round(root.screenH - reserve))
+  }
+
+  function clampFreeX(x, width) {
+    if (root.screenW <= 0) return Math.round(x)
+    var minX = root.barPos === "left" ? root.barThickness + root.gap : root.gap
+    var maxX = root.screenW - width - (root.barPos === "right" ? root.barThickness + root.gap : root.gap)
+    return Math.round(Geo.clamp(x, minX, maxX))
+  }
+
+  function clampFreeY(y, height) {
+    if (root.screenH <= 0) return Math.round(y)
+    var minY = root.barPos === "top" ? root.barThickness + root.gap : root.gap
+    var maxY = root.screenH - height - (root.barPos === "bottom" ? root.barThickness + root.gap : root.gap)
+    return Math.round(Geo.clamp(y, minY, maxY))
+  }
+
+  readonly property int effectiveWidth: Math.max(root.minCardWidth, Math.min(root.maxCardWidth(), root.cardWidth))
+  readonly property int effectiveHeight: Math.max(root.minCardHeight, Math.min(root.maxCardHeight(), root.cardHeight))
+  readonly property bool hasValidFreePos: isFinite(root.freeX) && isFinite(root.freeY) && root.freeX >= 0 && root.freeY >= 0
+  readonly property real windowX: (!root.docked && root.hasValidFreePos)
+    ? root.clampFreeX(root.freeX, root.effectiveWidth)
+    : root.dockedPos.x
+  readonly property real windowY: (!root.docked && root.hasValidFreePos)
+    ? root.clampFreeY(root.freeY, root.effectiveHeight)
+    : root.dockedPos.y
 
   readonly property point dockedPos: Geo.dockedPosition({
     barPosition: root.barPos,
@@ -117,40 +173,115 @@ Item {
     anchorY: root.anchorPoint.y,
     anchorWidth: root.anchorItem ? root.anchorItem.width : 0,
     anchorHeight: root.anchorItem ? root.anchorItem.height : 0,
-    cardWidth: root.cardWidth,
-    cardHeight: root.cardHeight
+    cardWidth: root.effectiveWidth,
+    cardHeight: root.effectiveHeight
   })
 
+  function clampGeometry() {
+    if (root.screenW <= 0 || root.screenH <= 0) return
+    var prevApplying = root._applyingSettings
+    root._applyingSettings = true
+    var nw = root.effectiveWidth
+    var nh = root.effectiveHeight
+    if (nw !== root.cardWidth) root.cardWidth = nw
+    if (nh !== root.cardHeight) root.cardHeight = nh
+    if (!root.docked) {
+      if (root.hasValidFreePos) {
+        var nx = root.clampFreeX(root.freeX, root.cardWidth)
+        var ny = root.clampFreeY(root.freeY, root.cardHeight)
+        if (nx !== root.freeX) root.freeX = nx
+        if (ny !== root.freeY) root.freeY = ny
+      } else {
+        root.docked = true
+      }
+    }
+    root._applyingSettings = prevApplying
+  }
+
+  onPanelScreenChanged: clampGeometry()
+  onScreenWChanged: clampGeometry()
+  onScreenHChanged: clampGeometry()
+
+  onStayOnTopChanged: {
+    if (!root.bar) return
+    if (root.stayOnTop) {
+      if (root.bar.activePopout === root.popoutOwner && typeof root.bar.releasePopout === "function")
+        root.bar.releasePopout(root.popoutOwner)
+    } else if (root.opened && typeof root.bar.requestPopout === "function") {
+      root.bar.requestPopout(root.popoutOwner)
+    }
+  }
+
   function open(payloadJson) {
+    root.popoutSwitchClosing = false
+    popoutSwitchResetTimer.stop()
+    if (!root._notesDirty && !root._savingNotes) notesFile.reload()
+    if (!root.settingsDirty && !root._savingSettings && !root.dragging && !root.resizing) settingsFile.reload()
+    root.clampGeometry()
     root.opened = true
     root.settingsOpen = false
+    if (root.bar && !root.stayOnTop && typeof root.bar.requestPopout === "function")
+      root.bar.requestPopout(root.popoutOwner)
     Qt.callLater(function() {
+      if (!root.opened || root.settingsOpen) return
       textArea.forceActiveFocus()
       root.syncSelectionFormat()
     })
   }
 
   function close() {
+    root.flushNotes()
     root.opened = false
     root.recording = false
-    root.scheduleSettingsSave()
+    root.dragging = false
+    root.resizing = false
+    if (root.settingsDirty) root.scheduleSettingsSave()
+    if (root.bar && root.bar.activePopout === root.popoutOwner && typeof root.bar.releasePopout === "function")
+      root.bar.releasePopout(root.popoutOwner)
   }
 
   function closeForPopoutSwitch() {
+    if (root.stayOnTop) return
+    root.popoutSwitchClosing = true
+    popoutSwitchResetTimer.restart()
     root.close()
   }
 
   function dismiss() {
-    root.opened = false
-    root.recording = false
-    root.scheduleSettingsSave()
-    if (root.shell && typeof root.shell.hide === "function")
-      root.shell.hide((root.manifest && root.manifest.id) || "omanotes")
+    root.popoutSwitchClosing = false
+    popoutSwitchResetTimer.stop()
+    root.close()
   }
 
   function toggle() {
     if (root.opened) root.dismiss()
     else root.open("{}")
+  }
+
+  Timer {
+    id: popoutSwitchResetTimer
+    interval: 1
+    onTriggered: root.popoutSwitchClosing = false
+  }
+
+  function writeNotesNow() {
+    if (!root.stateDirReady) {
+      root._pendingNotesWrite = true
+      return
+    }
+    var content = textArea.text
+    root._notesDirty = false
+    root._lastWrittenNotes = content
+    root._savingNotes = true
+    notesSaveCooldown.restart()
+    notesFile.setText(content)
+  }
+
+  function flushNotes() {
+    if (saveTimer.running) {
+      saveTimer.stop()
+      root.writeNotesNow()
+    }
   }
 
   FileView {
@@ -159,48 +290,71 @@ Item {
     watchChanges: true
     atomicWrites: true
     printErrors: false
-    onLoaded: textArea.text = text()
+    onLoaded: {
+      if (root._savingNotes || root._notesDirty) return
+      var incoming = text()
+      if (incoming === root._lastWrittenNotes || incoming === textArea.text) return
+      root._loadingNotes = true
+      textArea.text = incoming
+      root._loadingNotes = false
+    }
+    onFileChanged: if (!root._savingNotes) reload()
+    onSaved: notesSaveCooldown.restart()
+    onSaveFailed: notesSaveCooldown.restart()
+  }
+
+  Timer {
+    id: notesSaveCooldown
+    interval: 250
+    onTriggered: root._savingNotes = false
   }
 
   Timer {
     id: saveTimer
     interval: 400
     repeat: false
-    onTriggered: notesFile.setText(textArea.text)
+    onTriggered: root.writeNotesNow()
   }
 
   Process {
     id: ensureDirsProc
     command: ["mkdir", "-p", root.stateDir]
+    onExited: function(exitCode) {
+      if (exitCode !== 0) return
+      root.stateDirReady = true
+      if (root._pendingNotesWrite) {
+        root._pendingNotesWrite = false
+        root.writeNotesNow()
+      }
+      if (root._pendingSettingsWrite) {
+        root._pendingSettingsWrite = false
+        root.flushSettings()
+      }
+    }
   }
 
   FileView {
     id: settingsFile
     path: root.settingsPath
-    watchChanges: false
+    watchChanges: true
     atomicWrites: true
     printErrors: false
-    onLoaded: root.loadSettings(text())
-    onLoadFailed: root.loadSettings("")
-  }
-
-  FileView {
-    id: barConfigFile
-    path: root.homeDir + "/.config/omarchy/shell.json"
-    watchChanges: true
-    printErrors: false
-    onLoaded: root.loadBarPosition(text())
-    onFileChanged: reload()
-  }
-
-  function loadBarPosition(json) {
-    try {
-      var parsed = JSON.parse(json || "{}")
-      var pos = parsed.bar && parsed.bar.position
-      if (pos === "top" || pos === "bottom" || pos === "left" || pos === "right")
-        root.barPosition = pos
-    } catch (e) {
+    onLoaded: {
+      if (root._savingSettings || root.settingsDirty || root.dragging || root.resizing) return
+      var incoming = text()
+      if (root.settingsLoaded && incoming === root._lastWrittenSettings) return
+      root.loadSettings(incoming)
     }
+    onLoadFailed: if (!root.settingsLoaded) root.loadSettings("")
+    onFileChanged: if (!root._savingSettings) reload()
+    onSaved: settingsSaveCooldown.restart()
+    onSaveFailed: settingsSaveCooldown.restart()
+  }
+
+  Timer {
+    id: settingsSaveCooldown
+    interval: 250
+    onTriggered: root._savingSettings = false
   }
 
   Timer {
@@ -213,46 +367,79 @@ Item {
   function loadSettings(json) {
     var parsed = {}
     try { parsed = JSON.parse(json || "{}") } catch (e) { parsed = {} }
-    if (typeof parsed.fontSize === "number") root.fontSize = parsed.fontSize
+    root._applyingSettings = true
+    if (typeof parsed.fontSize === "number") root.fontSize = Math.max(10, Math.min(28, parsed.fontSize))
     if (typeof parsed.keybind === "string") root.keybind = parsed.keybind
-    if (typeof parsed.cardWidth === "number") root.cardWidth = parsed.cardWidth
-    if (typeof parsed.cardHeight === "number") root.cardHeight = parsed.cardHeight
+    if (typeof parsed.cardWidth === "number") root.cardWidth = Math.max(root.minCardWidth, parsed.cardWidth)
+    if (typeof parsed.cardHeight === "number") root.cardHeight = Math.max(root.minCardHeight, parsed.cardHeight)
     if (typeof parsed.noteBackground === "string") root.noteBackground = parsed.noteBackground
     if (typeof parsed.docked === "boolean") root.docked = parsed.docked
-    if (typeof parsed.freeX === "number") root.freeX = parsed.freeX
-    if (typeof parsed.freeY === "number") root.freeY = parsed.freeY
+    if (typeof parsed.freeX === "number" && isFinite(parsed.freeX)) root.freeX = parsed.freeX
+    if (typeof parsed.freeY === "number" && isFinite(parsed.freeY)) root.freeY = parsed.freeY
+    root._applyingSettings = false
+    root.settingsDirty = false
     root.settingsLoaded = true
+    root.clampGeometry()
+  }
+
+  function markSettingsDirty() {
+    if (!root.settingsLoaded || root._applyingSettings) return
+    root.settingsDirty = true
+    settingsSaveTimer.restart()
   }
 
   function scheduleSettingsSave() {
-    if (root.settingsLoaded) settingsSaveTimer.restart()
+    if (root.settingsLoaded && !root._applyingSettings && root.settingsDirty)
+      settingsSaveTimer.restart()
   }
 
   function flushSettings() {
-    settingsFile.setText(JSON.stringify({
+    if (!root.stateDirReady) {
+      root._pendingSettingsWrite = true
+      return
+    }
+    var payload = JSON.stringify({
       fontSize: root.fontSize,
       keybind: root.keybind,
       cardWidth: root.cardWidth,
       cardHeight: root.cardHeight,
       noteBackground: root.noteBackground.toString(),
       docked: root.docked,
-      freeX: Math.round(root.freeX),
-      freeY: Math.round(root.freeY)
-    }, null, 2) + "\n")
+      freeX: root.freeX >= 0 ? Math.round(root.freeX) : -1,
+      freeY: root.freeY >= 0 ? Math.round(root.freeY) : -1
+    }, null, 2) + "\n"
+    root.settingsDirty = false
+    root._lastWrittenSettings = payload
+    root._savingSettings = true
+    settingsSaveCooldown.restart()
+    settingsFile.setText(payload)
   }
 
-  onFontSizeChanged: scheduleSettingsSave()
-  onKeybindChanged: scheduleSettingsSave()
-  onCardWidthChanged: scheduleSettingsSave()
-  onCardHeightChanged: scheduleSettingsSave()
-  onNoteBackgroundChanged: scheduleSettingsSave()
-  onDockedChanged: scheduleSettingsSave()
-  onFreeXChanged: scheduleSettingsSave()
-  onFreeYChanged: scheduleSettingsSave()
+  onFontSizeChanged: markSettingsDirty()
+  onKeybindChanged: markSettingsDirty()
+  onCardWidthChanged: if (!root.dragging && !root.resizing) markSettingsDirty()
+  onCardHeightChanged: if (!root.dragging && !root.resizing) markSettingsDirty()
+  onNoteBackgroundChanged: markSettingsDirty()
+  onDockedChanged: if (!root.dragging && !root.resizing) markSettingsDirty()
+  onFreeXChanged: if (!root.dragging && !root.resizing) markSettingsDirty()
+  onFreeYChanged: if (!root.dragging && !root.resizing) markSettingsDirty()
 
   Component.onCompleted: {
     ensureDirsProc.running = true
-    Qt.callLater(function() { settingsFile.reload() })
+    Qt.callLater(function() {
+      settingsFile.reload()
+      notesFile.reload()
+    })
+  }
+
+  Component.onDestruction: {
+    root.flushNotes()
+    if (root.settingsDirty && settingsSaveTimer.running) {
+      settingsSaveTimer.stop()
+      root.flushSettings()
+    }
+    if (root.bar && root.bar.activePopout === root.popoutOwner && typeof root.bar.releasePopout === "function")
+      root.bar.releasePopout(root.popoutOwner)
   }
 
   function setFontSize(size) {
@@ -260,11 +447,11 @@ Item {
   }
 
   function setCardWidth(width) {
-    root.cardWidth = Math.max(root.minCardWidth, Math.min(root.screenW > 0 ? root.screenW - root.gap * 2 : 900, width))
+    root.cardWidth = Math.max(root.minCardWidth, Math.min(root.maxCardWidth(), width))
   }
 
   function setCardHeight(height) {
-    root.cardHeight = Math.max(root.minCardHeight, Math.min(root.screenH > 0 ? root.screenH - root.gap * 2 : 900, height))
+    root.cardHeight = Math.max(root.minCardHeight, Math.min(root.maxCardHeight(), height))
   }
 
   function setNoteBackground(color) {
@@ -275,9 +462,8 @@ Item {
     root.docked = true
     root.cardWidth = root.defaultCardWidth
     root.cardHeight = root.defaultCardHeight
-    root.freeX = 0
-    root.freeY = 0
-    root.scheduleSettingsSave()
+    root.freeX = -1
+    root.freeY = -1
   }
 
   function syncSelectionFormat() {
@@ -329,28 +515,37 @@ Item {
   }
 
   function beginMove(sceneX, sceneY) {
-    root._dragStartX = root.docked ? root.dockedPos.x : root.freeX
-    root._dragStartY = root.docked ? root.dockedPos.y : root.freeY
+    root.dragging = true
+    root._dragStartX = root.windowX
+    root._dragStartY = root.windowY
     root._resizePressX = sceneX
     root._resizePressY = sceneY
+    root.docked = false
   }
 
   function updateMove(sceneX, sceneY) {
-    root.docked = false
-    root.freeX = Geo.clampX(root._dragStartX + sceneX - root._resizePressX, root.cardWidth, root.screenW, root.gap)
-    root.freeY = Geo.clampY(root._dragStartY + sceneY - root._resizePressY, root.cardHeight, root.screenH, root.gap)
+    if (!root.dragging) return
+    root.freeX = root.clampFreeX(root._dragStartX + sceneX - root._resizePressX, root.effectiveWidth)
+    root.freeY = root.clampFreeY(root._dragStartY + sceneY - root._resizePressY, root.effectiveHeight)
+  }
+
+  function endMove() {
+    if (!root.dragging) return
+    root.dragging = false
+    root.markSettingsDirty()
   }
 
   function beginResize(edgeX, edgeY, sceneX, sceneY) {
+    root.resizing = true
     root._resizeEdgeX = edgeX
     root._resizeEdgeY = edgeY
-    root._resizeStartW = root.cardWidth
-    root._resizeStartH = root.cardHeight
-    root._resizeStartX = root.docked ? root.dockedPos.x : root.freeX
-    root._resizeStartY = root.docked ? root.dockedPos.y : root.freeY
+    root._resizeStartW = root.effectiveWidth
+    root._resizeStartH = root.effectiveHeight
+    root._resizeStartX = root.windowX
+    root._resizeStartY = root.windowY
     root._resizePressX = sceneX
     root._resizePressY = sceneY
-    if (root.docked) {
+    if (root.docked || !root.hasValidFreePos) {
       root.freeX = root._resizeStartX
       root.freeY = root._resizeStartY
       root.docked = false
@@ -358,6 +553,7 @@ Item {
   }
 
   function updateResize(sceneX, sceneY) {
+    if (!root.resizing) return
     var dx = sceneX - root._resizePressX
     var dy = sceneY - root._resizePressY
     var w = root._resizeStartW
@@ -365,32 +561,36 @@ Item {
     var x = root._resizeStartX
     var y = root._resizeStartY
 
-    if (root._resizeEdgeX < 0) {
-      w = root._resizeStartW - dx
-      x = root._resizeStartX + dx
-    } else if (root._resizeEdgeX > 0) {
-      w = root._resizeStartW + dx
-    }
-    if (root._resizeEdgeY < 0) {
-      h = root._resizeStartH - dy
-      y = root._resizeStartY + dy
-    } else if (root._resizeEdgeY > 0) {
-      h = root._resizeStartH + dy
-    }
+    if (root._resizeEdgeX < 0) w = root._resizeStartW - dx
+    else if (root._resizeEdgeX > 0) w = root._resizeStartW + dx
 
-    w = Math.max(root.minCardWidth, Math.min(root.screenW > 0 ? root.screenW - root.gap * 2 : 900, w))
-    h = Math.max(root.minCardHeight, Math.min(root.screenH > 0 ? root.screenH - root.gap * 2 : 900, h))
+    if (root._resizeEdgeY < 0) h = root._resizeStartH - dy
+    else if (root._resizeEdgeY > 0) h = root._resizeStartH + dy
+
+    var minAnchorX = root.barPos === "left" ? root.barThickness + root.gap : root.gap
+    var minAnchorY = root.barPos === "top" ? root.barThickness + root.gap : root.gap
+    var maxW = root._resizeEdgeX < 0 && root.screenW > 0
+      ? Math.min(root.maxCardWidth(), root._resizeStartX + root._resizeStartW - minAnchorX)
+      : root.maxCardWidth()
+    var maxH = root._resizeEdgeY < 0 && root.screenH > 0
+      ? Math.min(root.maxCardHeight(), root._resizeStartY + root._resizeStartH - minAnchorY)
+      : root.maxCardHeight()
+
+    w = Math.max(root.minCardWidth, Math.min(Math.max(root.minCardWidth, maxW), w))
+    h = Math.max(root.minCardHeight, Math.min(Math.max(root.minCardHeight, maxH), h))
     if (root._resizeEdgeX < 0) x = root._resizeStartX + root._resizeStartW - w
     if (root._resizeEdgeY < 0) y = root._resizeStartY + root._resizeStartH - h
 
     root.cardWidth = Math.round(w)
     root.cardHeight = Math.round(h)
-    root.freeX = Geo.clampX(x, root.cardWidth, root.screenW, root.gap)
-    root.freeY = Geo.clampY(y, root.cardHeight, root.screenH, root.gap)
+    root.freeX = root.clampFreeX(x, root.cardWidth)
+    root.freeY = root.clampFreeY(y, root.cardHeight)
   }
 
   function endResize() {
-    root.scheduleSettingsSave()
+    if (!root.resizing) return
+    root.resizing = false
+    root.markSettingsDirty()
   }
 
   function beginRecording() {
@@ -474,22 +674,18 @@ Item {
       event.accepted = true
       return
     }
-    if (mods.length > 1) {
-      root.recordError = "Use exactly one modifier — combos with two or more fail to apply on this system."
-      event.accepted = true
-      return
-    }
 
     root.recordError = ""
-    root.pendingCombo = mods.join(" ") + " + " + keyStr
+    root.pendingCombo = mods.join(" + ") + " + " + keyStr
     event.accepted = true
   }
 
   function confirmRecording() {
-    if (root.pendingCombo === "") return
+    if (keybindProc.running || root.pendingCombo === "") return
+    root.applyingCombo = root.pendingCombo
     root.applyStatus = "applying"
     root.applyError = ""
-    keybindProc.command = ["bash", root.pluginDir + "/set-keybind.sh", root.pendingCombo]
+    keybindProc.command = ["bash", root.pluginDir + "/set-keybind.sh", root.applyingCombo]
     keybindProc.running = true
   }
 
@@ -499,7 +695,7 @@ Item {
     stderr: StdioCollector { id: keybindStderr; waitForEnd: true }
     onExited: function(exitCode) {
       if (exitCode === 0) {
-        root.keybind = root.pendingCombo
+        root.keybind = root.applyingCombo
         root.applyStatus = ""
         root.recording = false
         root.pendingCombo = ""
@@ -507,61 +703,123 @@ Item {
         root.applyStatus = "error"
         root.applyError = (keybindStderr.text || "").trim() || "Failed to apply keybind"
       }
+      root.applyingCombo = ""
     }
   }
 
   PanelWindow {
     id: panel
-    visible: root.opened
+    visible: root.opened && !!root.panelScreen && !remapGuard.remapping
     screen: root.panelScreen
-    anchors.top: true
-    anchors.left: true
-    margins.left: Math.round(root.docked ? root.dockedPos.x : root.freeX)
-    margins.top: Math.round(root.docked ? root.dockedPos.y : root.freeY)
-    implicitWidth: root.cardWidth
-    implicitHeight: root.cardHeight
+    anchors {
+      top: true
+      bottom: true
+      left: true
+      right: true
+    }
+    margins {
+      top: root.barPos === "top" ? Math.round(root.barThickness) : 0
+      bottom: root.barPos === "bottom" ? Math.round(root.barThickness) : 0
+      left: root.barPos === "left" ? Math.round(root.barThickness) : 0
+      right: root.barPos === "right" ? Math.round(root.barThickness) : 0
+    }
     color: "transparent"
     WlrLayershell.namespace: "omanotes"
     WlrLayershell.layer: WlrLayer.Top
     WlrLayershell.keyboardFocus: WlrKeyboardFocus.OnDemand
     exclusionMode: ExclusionMode.Ignore
 
+    ScreenMoveRemap {
+      id: remapGuard
+      window: panel
+    }
+
+    mask: Region {
+      item: (root.dragging || root.resizing) ? panelMaskFull : card
+    }
+
+    Item {
+      id: panelMaskFull
+      anchors.fill: parent
+    }
+
     HyprlandFocusGrab {
       active: root.opened && !root.stayOnTop
-      windows: [panel]
+      windows: root.anchorWindow ? [panel, root.anchorWindow] : [panel]
       onCleared: root.dismiss()
     }
 
     BorderSurface {
       id: card
-      anchors.fill: parent
+      x: Math.round(root.windowX - root.overlayOffsetX())
+      y: Math.round(root.windowY - root.overlayOffsetY())
+      width: root.effectiveWidth
+      height: root.effectiveHeight
       radius: root.cornerRadius
       color: root.noteBackground
       borderSpec: root.borderSpec
       padding: root.contentMargin
 
-      // Middle-drag on the note body moves the window. Middle only, so left
-      // clicks, selection, and every control keep their normal behavior.
+      Keys.onPressed: function(event) {
+        if (event.key === Qt.Key_Escape && event.modifiers === Qt.NoModifier) {
+          if (root.recording) {
+            root.cancelRecording()
+          } else if (root.settingsOpen) {
+            root.settingsOpen = false
+            Qt.callLater(function() { if (root.opened && !root.settingsOpen) textArea.forceActiveFocus() })
+          } else {
+            root.dismiss()
+          }
+          event.accepted = true
+        }
+      }
+
+      // Right-drag on the note body moves the card smoothly inside the overlay.
+      // Right button only, gated behind a small drag threshold so clicks/selection stay intact.
       MouseArea {
         id: moveArea
         anchors.fill: parent
         z: 40
-        acceptedButtons: Qt.MiddleButton
-        property bool dragging: false
+        acceptedButtons: Qt.RightButton
+        property bool pressedRight: false
+        property real pressSceneX: 0
+        property real pressSceneY: 0
+        readonly property real dragThreshold: Style.space(4)
+
+        states: State {
+          when: root.dragging
+          PropertyChanges {
+            moveArea.cursorShape: Qt.ClosedHandCursor
+          }
+        }
+
         onPressed: function(mouse) {
-          if (mouse.button !== Qt.MiddleButton) return
-          dragging = true
+          if (mouse.button !== Qt.RightButton) return
           var p = moveArea.mapToItem(null, mouse.x, mouse.y)
-          root.beginMove(root.windowX + p.x, root.windowY + p.y)
+          pressedRight = true
+          pressSceneX = p.x
+          pressSceneY = p.y
           mouse.accepted = true
         }
         onPositionChanged: function(mouse) {
-          if (!dragging) return
+          if (!pressedRight) return
           var p = moveArea.mapToItem(null, mouse.x, mouse.y)
-          root.updateMove(root.windowX + p.x, root.windowY + p.y)
+          if (!root.dragging) {
+            var dist = Math.abs(p.x - pressSceneX) + Math.abs(p.y - pressSceneY)
+            if (dist < dragThreshold) return
+            root.beginMove(pressSceneX, pressSceneY)
+          }
+          root.updateMove(p.x, p.y)
         }
-        onReleased: dragging = false
-        onCanceled: dragging = false
+        onReleased: function(mouse) {
+          if (mouse.button !== Qt.RightButton) return
+          pressedRight = false
+          if (root.dragging) root.endMove()
+        }
+        onCanceled: {
+          pressedRight = false
+          if (root.dragging) root.endMove()
+        }
       }
 
       NoteUi.ResizeHandles {
@@ -602,33 +860,33 @@ Item {
               iconText: "B"
               foreground: root.selBold ? Color.accent : root.foreground
               bordered: root.selBold
-              tooltipText: "Bold"
+              tooltipText: "Bold (Ctrl+B)"
               onClicked: root.toggleBold()
             }
             PanelActionButton {
               iconText: "I"
               foreground: root.selItalic ? Color.accent : root.foreground
               bordered: root.selItalic
-              tooltipText: "Italic"
+              tooltipText: "Italic (Ctrl+I)"
               onClicked: root.toggleItalic()
             }
             PanelActionButton {
               iconText: "U"
               foreground: root.selUnderline ? Color.accent : root.foreground
               bordered: root.selUnderline
-              tooltipText: "Underline"
+              tooltipText: "Underline (Ctrl+U)"
               onClicked: root.toggleUnderline()
             }
             PanelActionButton {
               iconText: "A-"
               foreground: root.foreground
-              tooltipText: "Decrease selection font size"
+              tooltipText: "Decrease selection font size (Ctrl+-)"
               onClicked: root.changeSelectionSize(-1)
             }
             PanelActionButton {
               iconText: "A+"
               foreground: root.foreground
-              tooltipText: "Increase selection font size"
+              tooltipText: "Increase selection font size (Ctrl+=)"
               onClicked: root.changeSelectionSize(1)
             }
           }
@@ -661,7 +919,14 @@ Item {
               foreground: root.foreground
               onClicked: {
                 root.settingsOpen = !root.settingsOpen
-                if (!root.settingsOpen) Qt.callLater(function() { textArea.forceActiveFocus() })
+                Qt.callLater(function() {
+                  if (!root.opened) return
+                  if (root.settingsOpen) {
+                    if (!root.recording) card.forceActiveFocus()
+                  } else {
+                    textArea.forceActiveFocus()
+                  }
+                })
               }
             }
           }
@@ -687,14 +952,44 @@ Item {
             background: Item {}
 
             Keys.onPressed: function(event) {
-              if (event.key === Qt.Key_Escape) {
+              if (event.modifiers & Qt.ControlModifier) {
+                if (event.key === Qt.Key_B) {
+                  root.toggleBold()
+                  event.accepted = true
+                  return
+                }
+                if (event.key === Qt.Key_I) {
+                  root.toggleItalic()
+                  event.accepted = true
+                  return
+                }
+                if (event.key === Qt.Key_U) {
+                  root.toggleUnderline()
+                  event.accepted = true
+                  return
+                }
+                if (event.key === Qt.Key_Equal || event.key === Qt.Key_Plus) {
+                  root.changeSelectionSize(1)
+                  event.accepted = true
+                  return
+                }
+                if (event.key === Qt.Key_Minus || event.key === Qt.Key_Underscore) {
+                  root.changeSelectionSize(-1)
+                  event.accepted = true
+                  return
+                }
+              }
+              if (event.key === Qt.Key_Escape && event.modifiers === Qt.NoModifier) {
                 root.dismiss()
                 event.accepted = true
               }
             }
 
             onTextChanged: {
-              saveTimer.restart()
+              if (!root._loadingNotes) {
+                root._notesDirty = true
+                saveTimer.restart()
+              }
               root.syncSelectionFormat()
             }
             onCursorPositionChanged: root.syncSelectionFormat()
@@ -906,7 +1201,7 @@ Item {
               Text {
                 textFormat: Text.PlainText
                 visible: root.recording
-                text: "Press a shortcut with one modifier (e.g. Super+T). Esc to cancel."
+                text: "Press a shortcut with at least one modifier (e.g. Super+Shift+R). Esc to cancel."
                 color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.6)
                 font.family: root.fontFamily
                 font.pixelSize: Style.font.bodySmall
