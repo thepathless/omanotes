@@ -53,7 +53,8 @@ BarWidget {
     id: button
     anchors.fill: parent
     bar: root.bar
-    text: "\u{F1781}"
+    // Fallback icon: md-note_edit (U+F1781), if this one reads worse in the bar.
+    text: "\u{F039E}"
     tooltipText: "OmaNotes"
     onPressed: function(b) {
       if (b === Qt.MiddleButton) return
