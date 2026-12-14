@@ -12,7 +12,7 @@ click on the bar icon, type, close — your text is still there next time.
 - Right-click and drag anywhere on the note card to move it freely across the screen; use **Restore position** in settings to re-dock under the bar icon.
 - Drag any of the 8 edges or corners to resize, plus width/height steppers in settings.
 - Configurable note background color and in-panel keybind recorder.
-- Status-bar icon (📝) that toggles the scratchpad on left or right click.
+- Monochrome note icon in the bar that toggles the scratchpad on left or right click.
 - **Pin button**: keeps the panel open while using other windows.
 
 ## Install

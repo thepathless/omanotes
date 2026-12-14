@@ -53,12 +53,8 @@ BarWidget {
     id: button
     anchors.fill: parent
     bar: root.bar
-    text: "📝"
-    foreground: root.bar ? root.bar.barForeground : Color.foreground
-    fontSize: Style.font.body * 1.4
+    text: "\u{F1781}"
     tooltipText: "OmaNotes"
-    fixedWidth: root.bar && root.bar.vertical ? -1 : Style.space(27)
-    fixedHeight: root.bar && root.bar.vertical ? Style.space(26) : -1
     onPressed: function(b) {
       if (b === Qt.MiddleButton) return
       root.toggle()
