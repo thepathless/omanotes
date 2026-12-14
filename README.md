@@ -4,7 +4,7 @@ A quick-note scratchpad for [Omarchy](https://omarchy.org/) that opens under its
 bar icon and remembers where you place it. Toggle it with a keybind or left/right
 click on the bar icon, type, close — your text is still there next time.
 
-![OmaNotes open over a Tokyo Night desktop](screenshots/hero.jpg)
+![OmaNotes scratchpad and settings over an Everforest desktop](screenshots/hero.jpg)
 
 ## Features
 
@@ -20,11 +20,9 @@ click on the bar icon, type, close — your text is still there next time.
 ## Screenshots
 
 Settings live behind the gear; the bar icon stays monochrome like the rest of
-the bar. Screenshots use Omarchy's Tokyo Night theme.
+the bar. Screenshots use Omarchy's Everforest theme and wallpaper.
 
 ![Settings panel](screenshots/settings.jpg)
-
-![The OmaNotes icon in the bar](screenshots/bar.png)
 
 ## Install
 
