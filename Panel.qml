@@ -709,7 +709,7 @@ Item {
 
   PanelWindow {
     id: panel
-    visible: root.opened && !!root.panelScreen && !remapGuard.remapping
+    visible: root.opened && !!root.panelScreen
     screen: root.panelScreen
     anchors {
       top: true
@@ -728,11 +728,6 @@ Item {
     WlrLayershell.layer: WlrLayer.Top
     WlrLayershell.keyboardFocus: WlrKeyboardFocus.OnDemand
     exclusionMode: ExclusionMode.Ignore
-
-    ScreenMoveRemap {
-      id: remapGuard
-      window: panel
-    }
 
     mask: Region {
       item: (root.dragging || root.resizing) ? panelMaskFull : card
