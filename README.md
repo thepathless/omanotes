@@ -4,6 +4,8 @@ A quick-note scratchpad for [Omarchy](https://omarchy.org/) that opens under its
 bar icon and remembers where you place it. Toggle it with a keybind or left/right
 click on the bar icon, type, close — your text is still there next time.
 
+![OmaNotes open over a Tokyo Night desktop](screenshots/hero.jpg)
+
 ## Features
 
 - Notes autosave to disk as you type (debounced, and flushed on close).
@@ -14,6 +16,15 @@ click on the bar icon, type, close — your text is still there next time.
 - Configurable note background color and in-panel keybind recorder.
 - Monochrome note icon in the bar that toggles the scratchpad on left or right click.
 - **Pin button**: keeps the panel open while using other windows.
+
+## Screenshots
+
+Settings live behind the gear; the bar icon stays monochrome like the rest of
+the bar. Screenshots use Omarchy's Tokyo Night theme.
+
+![Settings panel](screenshots/settings.jpg)
+
+![The OmaNotes icon in the bar](screenshots/bar.png)
 
 ## Install
 
